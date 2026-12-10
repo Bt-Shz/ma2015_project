@@ -1,0 +1,307 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,booktabs}
+\usepackage[skip=5pt,font=small,labelfont=bf,hypcap=false]{caption}
+\usepackage{pgfplots}
+\usepackage[hidelinks]{hyperref}
+\usepackage{embedfile}
+\pgfplotsset{compat=1.18}
+
+\definecolor{matched}{HTML}{125B66}
+\definecolor{baseline}{HTML}{9A4623}
+\definecolor{statebg}{HTML}{E7EDF1}
+\newcommand{\vect}[1]{\boldsymbol{#1}}
+\newcommand{\results}[1]{\csname result#1\endcsname}
+\input{results.tex}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{1em}
+\hypersetup{
+  pdftitle={Can You Spot a Loaded Die?},
+  pdfauthor={Sherniyaz Bolat, Luka Duric, Kalimul Kaif}
+}
+\setcounter{secnumdepth}{2}
+
+\begin{document}
+\embedfile[desc={Instructions to reproduce the results},mimetype=text/plain]{README.md}
+\embedfile[desc={Simulation and known-answer checks},mimetype=text/plain]{simulate.py}
+\embedfile[desc={Full numeric results},mimetype=application/json]{results.json}
+\embedfile[desc={Generator for report tables and plot data},mimetype=text/plain,ucfilespec={report\_data.py}]{report_data.py}
+\embedfile[desc={Independent scoring check},mimetype=text/plain,ucfilespec={verify\_results.py}]{verify_results.py}
+
+{\LARGE\bfseries Can You Spot a Loaded Die?\par}
+{\large Detecting hidden changes with Markov chains\par}
+\smallskip
+{\small MATH UN2015 Final Report \hfill Fall 2026\par
+Direction 4, Decisions from Uncertain Evidence \hfill CourseWorks Group 35\par
+Sherniyaz Bolat, Luka Duric, and Kalimul Kaif\par}
+
+\section{Question and motivation}
+
+A player secretly rolls either a fair die or one loaded toward six, sometimes switching dice. A six followed by a two could indicate a switch or simply chance.
+
+\textbf{How accurately and quickly can we identify the loaded die when our assumptions about switching frequency are wrong?} We classify each roll from the evidence so far and measure detection of loaded periods. This models the broader problem of monitoring an unseen condition, such as a device fault, through noisy measurements.
+
+\section{Background and mathematical framework}
+
+\subsection{The hidden die and its visible rolls}
+
+Let $S_t\in\{F,L\}$ be the die on roll $t$ ($F$: fair, $L$: loaded). We observe only its face $X_t\in\{1,\ldots,6\}$. The dice choices form a \emph{Markov chain}: given the current die, the next choice is independent of earlier choices. We use fixed transition probabilities within each game:
+\begin{equation}
+ T_c=\begin{bmatrix}1-0.05c&0.05c\\0.10c&1-0.10c\end{bmatrix},
+ \qquad c\in\{0.5,1,2\}.
+ \label{eq:transition}
+\end{equation}
+Rows are the current die and columns the next ($F,L$). For $c=1$, the chances of switching to loaded and back to fair are $0.05$ and $0.10$, respectively.
+
+The fair die produces each face with probability $1/6$; the loaded die produces six with probability $1/2$ and each other face with probability $1/10$. Given the sequence of dice, rolls are independent, each drawn from its own die's distribution. Rolls alone can still be dependent because dice persist. This setup is a \emph{hidden Markov model} \cite{jurafsky}.
+
+\subsection{Stationary probabilities}
+
+For column probability vectors (nonnegative entries summing to one), $T_c^{\mathsf T}$ advances the distribution by one roll. A \emph{stationary distribution} $\vect\pi$ satisfies $T_c^{\mathsf T}\vect\pi=\vect\pi$, making it an eigenvector for eigenvalue $1$. Its loaded component gives
+\[
+ 0.05c\,\pi_F=0.10c\,\pi_L,
+ \qquad \vect\pi=\begin{bmatrix}2/3\\1/3\end{bmatrix}.
+\]
+Starting at $\vect\pi$ fixes the marginal loaded probability at $1/3$ for every roll.
+
+\newpage
+\subsection{Bayes' rule in matrix form}
+
+Let $\vect q_t$ be the \emph{prior}, the probability vector for the die before seeing roll $t$, and $\vect p_t$ the \emph{posterior}, the updated vector after seeing roll $t$. Both use all earlier faces. These probabilities are calculated under the classifier's assumed model; they are the true conditional probabilities only when that model is correct. Write $\ell_i(x)=P(X_t=x\mid S_t=i)$ for the \emph{likelihood}, the chance of observing face $x$ under die $i$, and $D_x=\operatorname{diag}(\ell_F(x),\ell_L(x))$. The update, a normalized form of the forward recursion \cite{jurafsky}, is
+\begin{equation}
+  \vect q_1=\vect\pi,\qquad
+  \vect q_t=T_{\hat c}^{\mathsf T}\vect p_{t-1}\ \ (t\ge2),\qquad
+  \vect p_t=\frac{D_{X_t}\vect q_t}{\begin{bmatrix}1&1\end{bmatrix}D_{X_t}\vect q_t}.
+  \label{eq:update}
+\end{equation}
+Here $\hat c$ is the switching scale assumed by the classifier. The matrix $D_{X_t}$ weights each prior probability by the corresponding likelihood. The denominator adds those weighted probabilities to give the predicted probability of the observed face. Dividing by this sum is Bayes' rule and makes the entries add to one. The two matrix operations are linear. Normalization makes the full update generally nonlinear.
+
+\subsection{Decision boundary and a worked example}
+
+We predict loaded if $p_{t,L}>p_{t,F}$, with ties counted as fair. In the plane of fair and loaded probabilities, the equal-belief line $[-1\ \ 1]\vect p_t=0$ intersects the segment $p_{t,F}+p_{t,L}=1$ at $(1/2,1/2)$. This point divides the possible beliefs into the fair and loaded decision regions. Before seeing the roll, the corresponding boundary depends on the face. The loaded weight exceeds the fair weight when $\ell_L(x)q_{t,L}>\ell_F(x)(1-q_{t,L})$, or
+\begin{equation}
+ q_{t,L}>\frac{\ell_F(x)}{\ell_F(x)+\ell_L(x)}
+ =\begin{cases}1/4,& x=6,\\5/8,&x\in\{1,\ldots,5\}.\end{cases}
+ \label{eq:boundary}
+\end{equation}
+
+At the start of a game, observing a six gives a loaded probability of
+\[
+ p_{1,L}=\frac{(1/2)(1/3)}{(1/2)(1/3)+(1/6)(2/3)}=\frac35.
+\]
+With $\hat c=1$, the predicted loaded probability before roll 2 is $0.05(2/5)+0.90(3/5)=0.56$. A second six then gives $p_{2,L}=42/53$, while a two gives $42/97$. The same prior at roll 2 gives different classifications because it lies between the two cutoffs in Equation~\eqref{eq:boundary}.
+
+\begin{center}
+\begin{tikzpicture}[x=0.91\linewidth,y=1cm]
+\fill[baseline!14] (0,0) rectangle (0.25,0.46);
+\fill[matched!15] (0.25,0) rectangle (0.625,0.46);
+\fill[matched!40] (0.625,0) rectangle (1,0.46);
+\draw[black!60] (0,0) rectangle (1,0.46);
+\foreach \x/\label in {0/0,0.25/{1/4},0.625/{5/8},1/1}{
+\draw[black!75] (\x,0) -- (\x,-0.08);
+\node[below,font=\small] at (\x,-0.08) {$\label$};}
+\node[font=\small] at (0.125,0.23) {Never flag};
+\node[font=\small] at (0.4375,0.23) {Flag a six only};
+\node[font=\small] at (0.8125,0.23) {Flag any face};
+\node[below,font=\small] at (0.5,-0.55) {Predicted loaded probability $q_{t,L}$};
+\end{tikzpicture}
+\captionof{figure}{The two prior cutoffs at the $1/2$ posterior threshold. At $1/4$ no face is flagged; at $5/8$ only a six is flagged. The cutoffs themselves are ties for the corresponding face.}
+\label{fig:boundary}
+\end{center}
+
+\newpage
+\section{Methods and results}
+
+\subsection{A controlled switching experiment}
+
+We compare slow ($c=0.5$), baseline ($c=1$), and fast ($c=2$) games. The chance of a switch between consecutive rolls is $(2/3)(0.05c)+(1/3)(0.10c)=c/15$ at stationarity; scaling $c$ isolates switching frequency while keeping the loaded share fixed. Each setting used 1,000 independently simulated games of 1,000 rolls (three million rolls in total). This is a Monte Carlo experiment: repeated random games estimate the performance of each rule. We drew the initial die from $\vect\pi$, drew a face from the current die, and then drew a transition to the next die. We ran a \emph{matched} classifier ($\hat c=c$) and a \emph{fixed} classifier ($\hat c=1$) on the same faces. Both used the same initial prior, likelihoods, and threshold of $1/2$. Only the assumed switching matrix changed. Two reference rules always predict fair or predict loaded exactly when the current roll is a six. We retained hidden dice to score predictions.
+
+\subsection{What counts as detection?}
+
+\textbf{Accuracy} is the percentage of all rolls classified correctly. \textbf{Loaded recall} is the percentage of true loaded rolls classified as loaded. The \textbf{false-alarm rate} is the percentage of true fair rolls classified as loaded.
+
+A \emph{loaded episode} begins with a fair-to-loaded switch and ends just before the return to fair. For a detected episode, \textbf{delay} is the number of additional rolls from onset to the first loaded prediction within that episode. A prediction of loaded at onset counts as delay zero, even if the previous roll was also flagged. An episode with no loaded prediction is a \textbf{miss}. We exclude episodes touching the first or last roll of a game from episode statistics because the log may omit part of their duration. All rolls still contribute to the roll statistics.
+
+\begin{center}
+\input{timeline.tex}
+\captionof{figure}{Matched and fixed loaded beliefs in the first fast-switching game. Shading marks true loaded rolls, triangles mark observed sixes, and the dashed line marks the cutoff $p_{t,L}=1/2$.}
+\label{fig:timeline}
+\end{center}
+After a switch to fair, the fixed rule still flags rolls 18 and 19, but the matched rule does not. Both miss the short loaded episode at rolls 38--39. At roll 48 a new loaded episode starts, with a non-six as its first face. The fixed rule stays above the cutoff from roll 47, giving zero delay, while the matched rule drops below it.
+
+\newpage
+\subsection{Roll accuracy, delay, and missed episodes}
+
+\begin{center}
+\small
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+ & & \multicolumn{3}{c}{Rolls (\%)} & \multicolumn{2}{c}{Loaded episodes} \\
+\cmidrule(lr){3-5}\cmidrule(l){6-7}
+True $c$ & Rule & Accuracy & Recall & False alarm & Missed (\%) & Delay (rolls) \\
+\midrule
+\results{MainRows}
+\bottomrule
+\end{tabular}
+\captionof{table}{Performance pooled across the games at each true switching scale. Delay is an average among detected episodes only. The fixed rule and matched rule are identical at $c=1$.}
+\label{tab:main}
+\end{center}
+
+\paragraph{Baseline.} At $c=1$ the filter raises accuracy from $66.66\%$ for always-fair to $77.50\%$. It identifies $55.20\%$ of loaded rolls and misses about one in four loaded episodes. Detected episodes take $2.27$ additional rolls on average.
+
+\paragraph{Switching mismatch.} Matching the switching rate improves accuracy by $0.93$ percentage points in slow games and $0.81$ in fast games. In slow games the fixed rule misses fewer episodes ($14.89\%$ versus $19.53\%$) but correctly labels fewer loaded rolls ($61.76\%$ versus $66.27\%$). In fast games it labels more loaded rolls correctly, while also raising more false alarms and missing more episodes.
+
+\paragraph{Episode length.} A loaded episode continues to the next roll with probability $1-0.10c$. For a newly started episode of length $N$, $P(N>k)=(1-0.10c)^k$ for $k\ge0$. Since $N$ counts the integers $k\ge0$ with $N>k$, its mean is $\sum_{k=0}^\infty P(N>k)$, the geometric-series sum $1/(0.10c)$. This gives $20$, $10$, and $5$ rolls across the three settings.
+
+\begin{center}
+\input{lengths.tex}
+\captionof{figure}{Matched-filter miss rates. Each bar divides missed episodes by all completed episodes in its length band.}
+\label{fig:lengths}
+\end{center}
+
+At each switching rate, one-to-three-roll episodes are hardest to detect (Figure~\ref{fig:lengths}). They account for $15.1\%$ of completed episodes in slow games and $48.9\%$ in fast games. Since mean delay uses only detected episodes, a smaller delay alone does not imply better detection. Different rules may detect different subsets of episodes.
+
+\newpage
+\section{Discussion}
+
+\subsection{Why the overall miss rate rises}
+
+In Figure~\ref{fig:lengths}, the matched fast classifier has a lower miss rate than the matched slow classifier in \emph{each} duration band. Yet the overall miss rate rises from $19.53\%$ to $35.96\%$. The overall rate is a weighted average of band-specific rates, with weights given by each band's share of completed episodes. Applying the fast-game rates to the slow-game shares gives
+\[
+ \frac{2460(0.5968)+2580(0.1998)+11297(0.0362)}{16337}\ \approx\ 14.65\%.
+\]
+This reweighting shows how the higher share of short episodes can reverse the within-band pattern. It compares three broad bands, each containing episodes of potentially different exact lengths.
+
+\subsection{Why the switching assumption changes the verdict}
+
+The second row of the matrix update in Equation~\eqref{eq:update} can be written as
+\begin{equation}
+ q_{t,L}=0.05\hat c+(1-0.15\hat c)p_{t-1,L}
+        =\frac13+(1-0.15\hat c)\left(p_{t-1,L}-\frac13\right).
+ \label{eq:memory}
+\end{equation}
+The factor $1-0.15\hat c$ is $0.925$, $0.85$, or $0.70$ for the slow, baseline, or fast assumption. It measures how much of the previous belief's deviation from $1/3$ survives prediction. It is also the other eigenvalue of $T_{\hat c}^{\mathsf T}$, since this matrix maps $(-1,1)^{\mathsf T}$ to $(1-0.15\hat c)(-1,1)^{\mathsf T}$. With no new observations, repeated prediction shrinks deviations from stationarity by successive powers of that factor.
+
+A faster assumed chain pulls high beliefs down and low beliefs up more strongly. After six consecutive twos, for example, the slow matched rule ($\hat c=0.5$) has loaded belief $0.051$, while the fixed rule ($\hat c=1$) has belief $0.077$. Two subsequent sixes raise these beliefs to $0.429$ and $0.550$, respectively. Neither rule flags the first six. If only the last two rolls form a complete loaded episode, the fixed rule detects it on the second roll while the matched rule misses it. Such a history is possible under the slow model. This example explains how a rule assuming faster switching can recognize a brief loaded episode sooner, even though the matched rule uses the correct probabilities. Conversely, when the previous loaded belief is high, stronger pull toward $1/3$ can make it harder to stay above the cutoff after a non-six.
+
+\paragraph{Why matched accuracy should be higher on average.}
+For a given observed history, let $p$ be the true conditional probability of loaded. Predicting loaded has a probability $p$ of being correct, and predicting fair has a probability $1-p$. The matched rule chooses whichever probability is larger, so it maximizes expected accuracy roll by roll under the model and equal costs for the two errors. On histories where another rule chooses the other die, the expected loss in accuracy is $|2p-1|$. Thus even different predictions can have a small effect on accuracy when the true posterior is close to $1/2$. The argument concerns the score for each roll. Episode scores depend on the entire sequence of predictions and can favor a different rule.
+
+\newpage
+\subsection{What does roll history add?}
+
+If we use only the current face, the prior on each roll is $1/3$. Equation~\eqref{eq:boundary} then gives the six-only rule. Its theoretical loaded recall is $1/2$, its false-alarm rate is $1/6$, and its roll accuracy is
+\[
+  \underbrace{\tfrac13\cdot\tfrac12}_{\text{loaded and a six}}
+  +\underbrace{\tfrac23\cdot\tfrac56}_{\text{fair and a non-six}}
+  = \frac{13}{18}\approx72.22\%.
+\]
+The simulation gives $72.18\%$ to $72.25\%$ across the three settings, close to the theoretical value. Compared with this rule on the same rolls, the matched filter improves accuracy by $9.72$ percentage points in slow games and $1.66$ in fast games. Fast games also show the cost of easy episode detection. The six-only rule misses $16.80\%$ of episodes versus $35.96\%$ with the matched filter, while its false-alarm rate is $16.56\%$ versus $10.48\%$.
+
+\subsection{Does changing the decision threshold help?}
+
+The slow-game comparison suggests testing the cutoff directly. Let $\tau$ be the threshold: predict loaded if $p_{t,L}>\tau$. The boundary $[-\tau\ \ 1-\tau]\vect p_t=0$ intersects the probability segment at $(1-\tau,\tau)$. Lowering $\tau$ enlarges the loaded decision region. A posterior of $0.60$, for instance, flags at $\tau=0.5$ but not at $\tau=0.7$.
+
+We scored the same matched posterior sequences from the slow games ($c=\hat c=0.5$) using thresholds $0.3$, $0.5$, and $0.7$. The $0.5$ row is the matched slow row of Table~\ref{tab:main}; the data and update are unchanged.
+
+\begin{center}
+\small
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{Rolls (\%)} & \multicolumn{2}{c}{Loaded episodes} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-6}
+$\tau$ & Accuracy & Recall & False alarm & Missed (\%) & Delay (rolls) \\
+\midrule
+\results{ThresholdRows}
+\bottomrule
+\end{tabular}
+\captionof{table}{Threshold sensitivity for the matched slow model. Delay is conditional on detection.}
+\label{tab:threshold}
+\end{center}
+
+Lowering $\tau$ from $0.5$ to $0.3$ cuts the miss rate from $19.53\%$ to $10.74\%$, but raises the false-alarm rate from $10.22\%$ to $21.30\%$. Raising it to $0.7$ cuts the false-alarm rate to $4.23\%$ at the cost of more missed episodes ($29.03\%$) and longer mean delay ($5.80$ rolls). For a given history and episode, lowering the cutoff cannot remove an existing flag or postpone the first flag. The average among detected episodes need not obey that same ordering, since the detected subset changes.
+
+\paragraph{Error costs.} Suppose a false alarm costs $C_F>0$ and missing a loaded roll costs $C_L>0$. Given the true loaded probability $p$, the expected costs of predicting loaded and fair are $C_F(1-p)$ and $C_Lp$. Predicting loaded is cheaper when
+\[
+ p>\frac{C_F}{C_F+C_L}.
+\]
+Equal costs give $1/2$; a higher cost for missing a loaded roll lowers the cutoff. This justifies a cost-based rule for individual rolls, not an optimal rule for episode detection, where the cost may depend on the entire run of predictions.
+
+\newpage
+\section{Verification and limitations}
+
+\paragraph{Independent calculation.}
+For the two-roll history $(6,2)$ with $c=1$, the four possible die paths have joint weights obtained by multiplying initial, transition, and face probabilities. In order $FF,FL,LF,LL$ the weights are
+\[
+  \frac{19}{1080},\qquad \frac{1}{1800},\qquad
+  \frac{1}{360},\qquad \frac{3}{200}.
+\]
+Only $FL$ and $LL$ end loaded. Dividing their total weight by the sum of all four gives $42/97$, the result of the recursive calculation. The code enumerates die paths for short histories, including the Section~4.2 example. It also checks normalization, identical emissions (posterior stays at $\vect\pi$), episode scoring, threshold ties, and that higher cutoffs cannot add flags or detected episodes.
+
+\paragraph{Simulation checks.} Simulated loaded shares range from $33.34\%$ to $33.54\%$, close to the stationary $1/3$. At $c=1$ the paired classifiers agree on every posterior. The analytical six-only accuracy of $13/18$ also agrees with the simulation. To quantify simulation variability, we subtract fixed accuracy from matched accuracy within each game. An approximate $95\%$ interval is the mean difference plus or minus $1.96$ times its standard error (sample standard deviation divided by $\sqrt{1000}$). The intervals are $[0.86,1.00]$ percentage points for slow switching and $[0.76,0.86]$ for fast switching. All five batch means were positive for both mismatches. Games, not rolls, are independent units because neighboring rolls share state and history. A separate scalar-posterior and scoring implementation reproduced the metrics, episode bands, and intervals on the same seeded games.
+
+\paragraph{Limitations.}
+The model uses two known dice with fixed switching probabilities. It omits strategic switching. Even under the true model, either die can generate any sequence of faces. This allows both missed episodes and false alarms. The episode measure records the first flag in a loaded period, including alarms that carry over from a fair roll. Measuring the time to a \emph{new} alarm would require a separate rule and evaluation.
+
+\section{Conclusions and further questions}
+
+\textbf{The best rule for per-roll accuracy need not be the best rule for detecting loaded episodes.} Under the correct model and equal per-roll error costs, choosing the more probable die maximizes expected accuracy. Matching the switching rate improved simulated accuracy by $0.93$ percentage points in slow games and $0.81$ in fast games. Yet in slow games the fixed rule missed fewer episodes ($14.89\%$ versus $19.53\%$), while its roll accuracy was lower ($80.97\%$ versus $81.90\%$). This is possible because one flag suffices to count an episode as detected, even if many of its rolls are misclassified.
+
+Using roll history helps most when states persist, and the prevalence of short episodes strongly affects misses. The threshold comparison shows a second way to change the tradeoff: lowering the cutoff catches more episodes at the expense of more false alarms and lower roll accuracy. Our experiment does not choose a universally best threshold. That choice would require specifying the relative costs of errors or of missing an entire episode. A further question is how robust the rule is when the die bias itself is incorrectly specified.
+
+\clearpage
+\appendix
+\section{Response to the second peer review}
+
+The review identified the distinction between maximizing accuracy per roll and detecting as many episodes as possible as the main revision priority. We made this distinction explicit in Section~6 and connected it to the slow-game results in Table~\ref{tab:main}. We also added a worked history in Section~4.2 showing how the fixed rule can flag a brief loaded episode that the matched slow rule misses. The review's independent check of the six-only rule ($13/18$) agrees with our calculation in Section~4.3.
+
+The second suggestion was to vary the threshold or consider unequal error costs. We added a controlled comparison of thresholds $0.3$, $0.5$, and $0.7$ on the same slow games in Section~4.4, as well as the derivation of a cost-based per-roll cutoff. This also addresses the instructor's prospectus feedback about clarifying confidence in detection. We limited the threshold experiment to the slow setting because it exhibits the main tradeoff highlighted by the review. We did not optimize a separate episode-cost rule or estimate unknown model parameters; those would change the question and require additional choices about costs or available information.
+
+\section{Group AI-use and research-decision statement}
+
+\begin{itemize}\setlength\itemsep{6pt}
+\item \textbf{Isolating switching frequency.} AI helped explore a comparison that changes the switching rate without changing the loaded proportion. We used the stationary balance equation to assess the design rather than assuming the rates were comparable. Scaling both transition probabilities preserves the stationary eigenvector but changes the other eigenvalue, connecting probability with matrix dynamics.
+\item \textbf{Defining detection and revising the experiment.} AI helped formulate the metrics and develop the threshold comparison in response to feedback. The same games and posterior sequences were used for all three cutoffs; a small constructed example and nested flag counts check that the scoring behaves as intended. This made clear why operational definitions matter: an episode can be caught once even when many individual rolls are missed, and delay is conditional on detection.
+\item \textbf{Checking and communicating the calculation.} AI assisted with Python implementation, tests, calculations, and revisions to the LaTeX report. The recursion was assessed against hand calculations and direct enumeration of state paths, and the simulation against the theoretical $13/18$ six-only accuracy and paired game-level differences. These checks show the difference between verifying a probability update and measuring the quality of decisions based on it.
+\end{itemize}
+
+\clearpage
+\begin{thebibliography}{1}
+\bibitem{jurafsky}
+Daniel Jurafsky and James H. Martin.
+\newblock Hidden Markov Models. In \emph{Speech and Language Processing}, Appendix A, sections A.1--A.3.
+\newblock Draft of August 19, 2026. \url{https://web.stanford.edu/~jurafsky/slp3/A.pdf}.
+\end{thebibliography}
+
+The reference supplies background on Markov chains, hidden states, and forward probability calculations. The dice parameters, controlled switching and threshold experiments, performance measures, and interpretation are the investigation in this report.
+
+\section*{Supporting materials}
+
+The final code, data, and report are available at
+\url{https://github.com/Bt-Shz/ma2015_project}.
+The PDF also embeds the exact files used for the final investigation:
+\begin{itemize}\setlength\itemsep{1pt}
+\item \texttt{simulate.py}: complete simulation and deterministic checks;
+\item \texttt{README.md}: reproduction instructions and output definitions;
+\item \texttt{results.json}: full numeric output from the default run;
+\item \texttt{report\_data.py}: generation of LaTeX table and plot inputs;
+\item \texttt{verify\_results.py}: separate scalar-posterior and scoring check.
+\end{itemize}
+
+Save the files using a PDF reader's attachments panel, or run
+\begin{verbatim}
+pdfdetach -saveall Group35_Final_Report.pdf
+\end{verbatim}
+After extracting, run the following in the same folder. Python 3.10 or newer is sufficient; no external data or third-party Python packages are required.
+\begin{verbatim}
+python3 simulate.py --check-only
+python3 simulate.py --games 10 --rolls 30 --batches 2
+python3 simulate.py > reproduced_results.json
+\end{verbatim}
+These run known-answer checks, a small example, and the complete experiment. Run \texttt{python3 verify\_results.py} to check the attached default results independently. The default base seed is $20261203$. The full output reproduces the numerical results in both tables and the timeline and episode-length figure. The embedded README details the seed rule, output structure, and instructions for rebuilding the report from the full source folder.
+
+\end{document}
